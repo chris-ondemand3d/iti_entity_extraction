@@ -147,9 +147,9 @@ def main():
     parser.add_argument("--commit", action="store_true", help="Actually write to Neo4j (default: dry run).")
     args = parser.parse_args()
 
-    documents = json.loads(CONSENSUS_JSON.read_text())
-    mentions = json.loads(ENTITIES_JSON.read_text()) if ENTITIES_JSON.exists() else []
-    ontology = json.loads(ONTOLOGY_JSON.read_text()) if ONTOLOGY_JSON.exists() else {"concepts": [], "relationships": []}
+    documents = json.loads(CONSENSUS_JSON.read_text(encoding="utf-8"))
+    mentions = json.loads(ENTITIES_JSON.read_text(encoding="utf-8")) if ENTITIES_JSON.exists() else []
+    ontology = json.loads(ONTOLOGY_JSON.read_text(encoding="utf-8")) if ONTOLOGY_JSON.exists() else {"concepts": [], "relationships": []}
 
     doc_rows = document_rows(documents)
     chunk_rows = [chunk for entry in documents for chunk in get_chunks(entry)]

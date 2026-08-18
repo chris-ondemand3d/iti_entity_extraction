@@ -46,10 +46,14 @@ def fetch(session, url, params=None, retries=3, timeout=25):
             resp = session.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
             return resp
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code < 500:
+                raise  # client error (e.g. 404 "no results") won't fix itself on retry
+            last_exc = exc
         except requests.RequestException as exc:
             last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
+        if attempt < retries - 1:
+            time.sleep(1.5 * (attempt + 1))
     raise last_exc
 
 
@@ -65,11 +69,16 @@ def fetch_concept(session, cui):
 
 
 def fetch_sctid(session, cui):
-    resp = fetch(
-        session,
-        f"{UMLS_BASE}/content/current/CUI/{cui}/atoms",
-        params={"apiKey": config.UMLS_API_KEY, "sabs": "SNOMEDCT_US", "pageSize": 1},
-    )
+    try:
+        resp = fetch(
+            session,
+            f"{UMLS_BASE}/content/current/CUI/{cui}/atoms",
+            params={"apiKey": config.UMLS_API_KEY, "sabs": "SNOMEDCT_US", "pageSize": 1},
+        )
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return None  # CUI has no SNOMED-CT atom
+        raise
     data = resp.json()
     results = data.get("result")
     if not results or not isinstance(results, list):
@@ -89,11 +98,16 @@ def normalize_relation(relation_label, rela):
 def fetch_relations(session, cui):
     """Return (relationships, related_concept_stubs) for a CUI's SNOMED-CT relations,
     keeping only IS_A parents and typed RO relations we have a mapping for."""
-    resp = fetch(
-        session,
-        f"{UMLS_BASE}/content/current/CUI/{cui}/relations",
-        params={"apiKey": config.UMLS_API_KEY, "sabs": "SNOMEDCT_US", "pageSize": 100},
-    )
+    try:
+        resp = fetch(
+            session,
+            f"{UMLS_BASE}/content/current/CUI/{cui}/relations",
+            params={"apiKey": config.UMLS_API_KEY, "sabs": "SNOMEDCT_US", "pageSize": 100},
+        )
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return [], []  # CUI has no SNOMED-CT relations
+        raise
     data = resp.json()
     results = data.get("result")
     if not results or not isinstance(results, list):
@@ -129,13 +143,13 @@ def main():
 
     if not ENTITIES_JSON.exists():
         raise SystemExit(f"{ENTITIES_JSON} not found. Run extract_entities.py first.")
-    mentions = json.loads(ENTITIES_JSON.read_text())
+    mentions = json.loads(ENTITIES_JSON.read_text(encoding="utf-8"))
     cuis = sorted({m["cui"] for m in mentions if m.get("cui")})
 
     concepts = {}
     relationships = []
     if ONTOLOGY_JSON.exists() and not args.force:
-        cached = json.loads(ONTOLOGY_JSON.read_text())
+        cached = json.loads(ONTOLOGY_JSON.read_text(encoding="utf-8"))
         concepts = {c["cui"]: c for c in cached["concepts"]}
         relationships = cached["relationships"]
 
@@ -164,7 +178,8 @@ def main():
             time.sleep(args.delay)
 
     ONTOLOGY_JSON.write_text(
-        json.dumps({"concepts": list(concepts.values()), "relationships": relationships}, indent=2, ensure_ascii=False)
+        json.dumps({"concepts": list(concepts.values()), "relationships": relationships}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
     )
     print(f"\nWrote {len(concepts)} concepts and {len(relationships)} relationships to {ONTOLOGY_JSON}")
 

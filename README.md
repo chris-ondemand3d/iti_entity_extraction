@@ -68,8 +68,8 @@ are treated as cached and skipped.
 For each item in `consensus_statements` and `clinical_recommendations` (a "chunk"), Gemini
 extracts clinical entities constrained to a fixed type vocabulary (Disease/Condition, Anatomical
 Site, Procedure/Intervention, Material/Device, Medication, Risk Factor, Finding/Outcome, Patient
-Population) plus a normalized lookup name. That name is searched against the UMLS UTS API
-restricted to SNOMED-CT; when the search returns multiple candidates, Gemini disambiguates using
+Population) plus a normalized lookup name. That name is searched against the UMLS UTS API across
+all source vocabularies; when the search returns multiple candidates, Gemini disambiguates using
 the entity's sentence context — linking doesn't rely on exact string matching, since the source
 text uses synonyms, acronyms, and phrasing variants.
 

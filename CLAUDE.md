@@ -71,7 +71,7 @@ files are treated as cached and skipped.
 and `clinical_recommendations` (a "chunk"), Gemini extracts clinical entities constrained to a
 fixed type vocabulary (Disease/Condition, Anatomical Site, Procedure/Intervention,
 Material/Device, Medication, Risk Factor, Finding/Outcome, Patient Population) and a normalized
-lookup name. That name is searched against the UMLS UTS API restricted to SNOMED-CT; when the
+lookup name. That name is searched against the UMLS UTS API across all source vocabularies; when the
 search returns multiple candidates, Gemini disambiguates using the entity's sentence context
 instead of relying on exact string matching. Output: `output/entities.json`, resumable per
 document id (`--force` to reprocess).

@@ -4,8 +4,8 @@ concepts.
 
 Linking does not rely on exact string matching: an LLM (Gemini) first normalizes each extracted
 entity's surface form into a canonical clinical name, that name is used to search the UMLS UTS
-API restricted to SNOMED-CT, and when the search returns multiple candidates the LLM picks the
-one that best fits the entity's sentence context.
+API across all source vocabularies, and when the search returns multiple candidates the LLM
+picks the one that best fits the entity's sentence context.
 
 Usage:
     python extract_entities.py --limit 3            # first 3 documents
@@ -85,10 +85,14 @@ def fetch(session, url, params=None, retries=3, timeout=25):
             resp = session.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
             return resp
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code < 500:
+                raise  # client error (e.g. 404 "no results") won't fix itself on retry
+            last_exc = exc
         except requests.RequestException as exc:
             last_exc = exc
-            if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
+        if attempt < retries - 1:
+            time.sleep(1.5 * (attempt + 1))
     raise last_exc
 
 
@@ -140,11 +144,30 @@ def extract_entities(client, chunk_text):
     return [e for e in entities if e.get("text") and e.get("normalized_name")]
 
 
+def check_snomed(session, cui):
+    """Return (sctid, snomed_name) if the CUI has a SNOMED-CT atom, else (None, None)."""
+    try:
+        resp = fetch(
+            session,
+            f"{UMLS_BASE}/content/current/CUI/{cui}/atoms",
+            params={"apiKey": config.UMLS_API_KEY, "sabs": "SNOMEDCT_US", "pageSize": 1},
+        )
+    except requests.HTTPError as exc:
+        if exc.response is not None and exc.response.status_code == 404:
+            return None, None  # CUI has no SNOMED-CT atom
+        raise
+    results = resp.json().get("result")
+    if not results or not isinstance(results, list):
+        return None, None
+    atom = results[0]
+    sctid = (atom.get("code") or "").rstrip("/").rsplit("/", 1)[-1] or None
+    return sctid, atom.get("name")
+
+
 def umls_search(session, term, page_size=8):
     params = {
         "string": term,
         "apiKey": config.UMLS_API_KEY,
-        "sabs": "SNOMEDCT_US",
         "returnIdType": "concept",
         "pageSize": page_size,
     }
@@ -171,24 +194,34 @@ def link_entity(client, umls_session, chunk_text, entity, delay=0.0):
         time.sleep(delay)
 
     if not candidates:
-        return {"cui": None, "matched_name": None, "match_method": "no_candidates", "confidence": 0.0}
-
-    if len(candidates) == 1:
+        result = {"cui": None, "matched_name": None, "match_method": "no_candidates", "confidence": 0.0}
+    elif len(candidates) == 1:
         c = candidates[0]
-        return {"cui": c["ui"], "matched_name": c["name"], "match_method": "single_candidate", "confidence": 0.8}
+        result = {"cui": c["ui"], "matched_name": c["name"], "match_method": "single_candidate", "confidence": 0.8}
+    else:
+        entity["_candidates"] = candidates
+        picked = disambiguate(client, chunk_text, entity)
+        cui = picked.get("cui")
+        if not cui:
+            result = {"cui": None, "matched_name": None, "match_method": "llm_no_match", "confidence": 0.0}
+        else:
+            match = next((c for c in candidates if c["ui"] == cui), None)
+            result = {
+                "cui": cui,
+                "matched_name": match["name"] if match else None,
+                "match_method": "llm_disambiguated",
+                "confidence": picked.get("confidence", 0.7),
+            }
 
-    entity["_candidates"] = candidates
-    picked = disambiguate(client, chunk_text, entity)
-    cui = picked.get("cui")
-    if not cui:
-        return {"cui": None, "matched_name": None, "match_method": "llm_no_match", "confidence": 0.0}
-    match = next((c for c in candidates if c["ui"] == cui), None)
-    return {
-        "cui": cui,
-        "matched_name": match["name"] if match else None,
-        "match_method": "llm_disambiguated",
-        "confidence": picked.get("confidence", 0.7),
-    }
+    sctid, snomed_name = (None, None)
+    if result["cui"]:
+        sctid, snomed_name = check_snomed(umls_session, result["cui"])
+        if delay:
+            time.sleep(delay)
+    result["is_snomed"] = sctid is not None
+    result["snomed_id"] = sctid
+    result["snomed_name"] = snomed_name
+    return result
 
 
 def process_document(client, umls_session, entry, delay=0.0):
@@ -225,7 +258,7 @@ def main():
 
     config.require("GOOGLE_API_KEY", "UMLS_API_KEY")
 
-    entries = json.loads(CONSENSUS_JSON.read_text())
+    entries = json.loads(CONSENSUS_JSON.read_text(encoding="utf-8"))
     if args.ids:
         entries = [e for e in entries if e["id"] in args.ids]
     elif args.limit:
@@ -233,7 +266,7 @@ def main():
 
     by_doc = {}
     if ENTITIES_JSON.exists():
-        for m in json.loads(ENTITIES_JSON.read_text()):
+        for m in json.loads(ENTITIES_JSON.read_text(encoding="utf-8")):
             by_doc.setdefault(m["document_id"], []).append(m)
 
     client = genai.Client(api_key=config.GOOGLE_API_KEY)
@@ -247,7 +280,7 @@ def main():
         by_doc[entry["id"]] = process_document(client, umls_session, entry, delay=args.delay)
 
     all_mentions = [m for doc_id in by_doc for m in by_doc[doc_id]]
-    ENTITIES_JSON.write_text(json.dumps(all_mentions, indent=2, ensure_ascii=False))
+    ENTITIES_JSON.write_text(json.dumps(all_mentions, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nWrote {len(all_mentions)} mentions across {len(by_doc)} documents to {ENTITIES_JSON}")
 
 

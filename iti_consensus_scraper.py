@@ -354,14 +354,14 @@ def scrape_entry(session, entry_id):
 
 def load_or_discover_ids(session, force_discover):
     if not force_discover and ID_CACHE_PATH.exists():
-        cached = json.loads(ID_CACHE_PATH.read_text())
+        cached = json.loads(ID_CACHE_PATH.read_text(encoding="utf-8"))
         print(f"Using cached id list ({len(cached)} ids) from {ID_CACHE_PATH}. Pass --discover to rescan.")
         return cached
 
     print(f"Discovering consensus statement ids by scanning range [{DEFAULT_SCAN_START}, {DEFAULT_SCAN_END})...")
     ids = discover_ids(session, DEFAULT_SCAN_START, DEFAULT_SCAN_END)
     ID_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ID_CACHE_PATH.write_text(json.dumps(ids, indent=2))
+    ID_CACHE_PATH.write_text(json.dumps(ids, indent=2), encoding="utf-8")
     print(f"Discovered {len(ids)} valid consensus statement ids. Cached to {ID_CACHE_PATH}.")
     return ids
 
@@ -401,7 +401,7 @@ def main():
         except requests.RequestException as exc:
             print(f"    FAILED: {exc}")
 
-    JSON_PATH.write_text(json.dumps(results, indent=2, ensure_ascii=False))
+    JSON_PATH.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"\nWrote {len(results)} entries to {JSON_PATH}")
 
 
